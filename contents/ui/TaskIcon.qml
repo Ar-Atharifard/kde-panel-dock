@@ -496,14 +496,18 @@ Item {
         }
 
         onPositionChanged: function(mouse) {
-            if (taskIcon.gestureButton !== Qt.LeftButton || !(pressedButtons & Qt.LeftButton)) return
+            if (pressedButtons & taskIcon.gestureButton) updateGesture(mouse, false)
+        }
+
+        function updateGesture(mouse, releasing) {
             const point = mapToGlobal(mouse.x, mouse.y)
             const dx = Math.abs(point.x - taskIcon.pressedX)
             const dy = taskIcon.pressedY - point.y
             const limit = Math.max(8, Qt.styleHints.startDragDistance)
+            if (Math.max(dx, Math.abs(dy)) >= limit) taskIcon.suppressClick = true
+            if (releasing || taskIcon.gestureButton !== Qt.LeftButton) return
             if (!taskIcon.dragMode) {
                 if (dx >= limit && dx > Math.abs(dy) * 1.5) {
-                    taskIcon.suppressClick = true
                     taskIcon.dragMode = 1
                     taskIcon.reorderStarted()
                 } else if (dy > 40 && taskIcon.pinned && taskIcon.launcherUrl) {
@@ -521,6 +525,7 @@ Item {
                 taskIcon.cancelGesture()
                 return
             }
+            updateGesture(mouse, true)
             const mode = taskIcon.dragMode
             taskIcon.gestureButton = Qt.NoButton
             taskIcon.dragMode = 0
