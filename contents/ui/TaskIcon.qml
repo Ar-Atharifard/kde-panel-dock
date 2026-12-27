@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQml.Models as DockModels
 import org.kde.plasma.core as DockCore
@@ -24,6 +26,12 @@ Item {
     property bool   isGroupParent: false
     property string appName:       ""
 
+    property bool canLaunch: true
+    property bool canMinimize: true
+    property bool canMaximize: true
+    property bool canClose: true
+    property bool isMaximized: false
+    readonly property bool singleWindow: isWindow && !isGroupParent && !isLauncher
     property bool pinned: false
     property int childCount: 0
 
@@ -40,19 +48,34 @@ Item {
     }
 
     function closeWindows() {
-        if (isGroupParent) {
-            const parent = modelIndex()
-            const count = taskModel.rowCount(parent)
-            if (!count || count !== childCount) return
-            const key = nbKey
-            for (let i = count - 1; i >= 0; --i) {
-                if (!nbReady() || !isGroupParent || nbKey !== key) break
-                const child = windowIndex(i)
-                if (child.valid) taskModel.requestClose(child)
-            }
-        } else if (isWindow) {
+        if (!canClose) return
+        if (singleWindow) {
             taskModel.requestClose(modelIndex())
+            return
         }
+        if (!isGroupParent || members.count !== childCount || taskModel.rowCount(modelIndex()) !== childCount) return
+
+        // Closing a child may synchronously shrink the group or leave one single window.
+        const epoch = dockHost.interactionEpoch
+        const targets = []
+        for (let i = 0; i < members.count; ++i) {
+            const member = members.itemAt(i)
+            targets.push(member && member.closable ? member.windowId : "")
+        }
+        for (let i = targets.length - 1; i >= 0; --i) {
+            if (!taskReady() || dockHost.interactionEpoch !== epoch) break
+            if (!targets[i]) continue
+            if (isGroupParent && taskModel.rowCount(modelIndex()) !== members.count) break
+            if (windowIdAt(i) !== targets[i]) break
+            if (!(isGroupParent ? members.itemAt(i)?.closable : canClose)) continue
+            const index = windowIndex(i)
+            if (index.valid) taskModel.requestClose(index)
+        }
+    }
+
+    function windowIdAt(row) {
+        if (isGroupParent) return members.itemAt(row)?.windowId ?? ""
+        return row === 0 && singleWindow && taskIds?.length ? String(taskIds[0]) : ""
     }
 
     signal hoverEntered()
@@ -121,18 +144,13 @@ Item {
 
     property var dockHost: null
     property int dockEdge
-    property var singleIds
-    property string singleTitle
+    property var taskIds
+    property string taskTitle
     readonly property var panelWindow: taskIcon.Window.window
     readonly property bool dockShown: visible && opacity > 0 && !!panelWindow && panelWindow.visible && panelWindow.opacity > 0
-    readonly property int totalWindows: isGroupParent ? members.count : (isWindow && !isLauncher ? 1 : 0)
+    readonly property int totalWindows: isGroupParent ? members.count : (singleWindow ? 1 : 0)
     property int page: 0
     property int memberRevision: 0
-    onMemberRevisionChanged: {
-        nbLastRow = -1
-        if (nbPopupKey) dismissDock()
-    }
-
     // Observe child roles through QML. No roleNames() or cached QModelIndex.
     Item {
         visible: false
@@ -141,55 +159,57 @@ Item {
             onItemAdded: ++taskIcon.memberRevision
             onItemRemoved: ++taskIcon.memberRevision
             model: DockModels.DelegateModel {
-                model: taskIcon.taskModel && taskIcon.isGroupParent && taskIcon.taskIndex >= 0 ? taskIcon.taskModel : null
-                rootIndex: taskIcon.taskModel && taskIcon.isGroupParent && taskIcon.taskIndex >= 0
+                model: taskIcon.isGroupParent && taskIcon.taskIndex >= 0 ? taskIcon.taskModel : null
+                rootIndex: model
                            ? taskIcon.modelIndex() : taskIcon.taskModel ? taskIcon.taskModel.index(-1, -1) : undefined
                 delegate: Item {
                     required property var model
                     readonly property var ids: model.WinIdList
-                    readonly property string titleText: String(model.display || qsTr("Window"))
+                    readonly property string windowId: ids?.length ? String(ids[0]) : ""
+                    readonly property string titleText: String(model.display || i18n("Window"))
                     readonly property bool selected: !!model.IsActive
+                    readonly property bool closable: model.IsClosable ?? true
                 }
             }
         }
     }
 
-    property string nbPressedKey: ""
-    property string nbPopupKey: ""
-    property double nbLastTime: 0
-    property int nbPriorActive: -1
-    property int nbLastRow: -1
-    readonly property string nbKey: JSON.stringify([
-        dockHost ? dockHost.nbEpoch : -1, taskIndex, String(launcherUrl),
-        isGroupParent, isLauncher, isWindow, childCount, nbIds(singleIds)
+    property string pressedKey: ""
+    property string popupKey: ""
+    property double lastCycleTime: 0
+    property int previousActiveRow: -1
+    property int lastCycleRow: -1
+    readonly property string taskKey: JSON.stringify([
+        dockHost ? dockHost.interactionEpoch : -1, taskIndex, String(launcherUrl),
+        isGroupParent, isLauncher, isWindow, childCount, memberRevision, windowIds(taskIds)
     ])
 
-    function nbIds(ids) {
+    function windowIds(ids) {
         const keys = []
         if (ids) for (let i = 0; i < ids.length; ++i) keys.push(String(ids[i]))
         return keys
     }
-    readonly property bool nbDebug: false
-    function nbTrace(reason) {
-        if (nbDebug) console.log("[DockClick]", reason, "row", taskIndex,
+    readonly property bool debugClicks: false
+    function traceClick(reason) {
+        if (debugClicks) console.log("[DockClick]", reason, "row", taskIndex,
                                   "group", isGroupParent, "members", members.count)
     }
-    function nbReady() {
+    function taskReady() {
         return !!taskModel && !!dockHost && dockShown && taskIndex >= 0 &&
                taskIndex < taskModel.rowCount() && modelIndex().valid
     }
-    function nbDismissOwner() {
-        const owner = dockHost && dockHost.nonobeamOwner
+    function dismissOwner() {
+        const owner = dockHost && dockHost.popupOwner
         if (owner) owner.dismissDock()
     }
-    onNbKeyChanged: {
+    onTaskKeyChanged: {
         dismissDock()
-        if (nbPressedKey) cancelGesture()
-        nbLastRow = -1
+        if (pressedKey) cancelGesture()
+        lastCycleRow = -1
     }
     function cycleWindow() {
         dismissDock()
-        if (!nbReady()) return
+        if (!taskReady()) return
         const base = modelIndex()
         const count = taskModel.rowCount(base)
         let active = -1
@@ -206,45 +226,43 @@ Item {
         const observed = active
         const now = Date.now()
         // KWin may acknowledge the previous request after a second click.
-        if (nbLastRow >= 0 && nbLastRow < count &&
-            now >= nbLastTime && now - nbLastTime < 300 && (active < 0 || active === nbPriorActive))
-            active = nbLastRow
+        if (lastCycleRow >= 0 && lastCycleRow < count &&
+            now >= lastCycleTime && now - lastCycleTime < 300 && (active < 0 || active === previousActiveRow))
+            active = lastCycleRow
         if (count > 0) {
             const next = (active + 1) % count
             const idx = taskModel.makeModelIndex(taskIndex, next)
             if (idx.valid) {
-                nbPriorActive = observed
-                nbLastTime = now
-                nbLastRow = next
-                nbTrace("activate child " + next)
+                previousActiveRow = observed
+                lastCycleTime = now
+                lastCycleRow = next
+                traceClick("activate child " + next)
                 taskModel.requestActivate(idx)
                 return
             }
         }
-        nbTrace("activate parent")
+        traceClick("activate parent")
         taskModel.requestActivate(base)
     }
 
     function dismissDock() {
-        nbPopupKey = ""
+        popupKey = ""
         openDelay.stop()
         leaveDelay.stop()
         if (flyout.item) flyout.item.visible = false
         flyout.active = false
-        if (dockHost && dockHost.nonobeamOwner === taskIcon)
-            dockHost.nonobeamOwner = null
+        if (dockHost && dockHost.popupOwner === taskIcon)
+            dockHost.popupOwner = null
     }
 
     function openDock(menu) {
         openDelay.stop()
-        if (!nbReady() || dockHost.dragActive || (!menu && !totalWindows)) return
-        const old = dockHost.nonobeamOwner
-        if (old && old !== taskIcon) old.dismissDock()
-        dismissDock()
-        dockHost.nonobeamOwner = taskIcon
+        if (!taskReady() || dockHost.dragActive || (!menu && !totalWindows)) return
+        dismissOwner()
+        dockHost.popupOwner = taskIcon
         page = 0
         flyout.menu = menu
-        nbPopupKey = nbKey
+        popupKey = taskKey
         flyout.active = true
         checkPointer()
     }
@@ -262,7 +280,7 @@ Item {
     onDockShownChanged: if (!dockShown) { cancelGesture(); dismissDock() }
     onTotalWindowsChanged: {
         page = 0
-        if (nbPopupKey) dismissDock()
+        if (popupKey) dismissDock()
     }
 
     Timer {
@@ -295,7 +313,7 @@ Item {
                 visible = true
                 if (flyout.menu) requestActivate()
             }
-            onVisibleChanged: if (!visible && taskIcon.nbPopupKey && flyout.active && flyout.item === dialog)
+            onVisibleChanged: if (!visible && taskIcon.popupKey && flyout.active && flyout.item === dialog)
                                   taskIcon.dismissDock()
 
             mainItem: Item {
@@ -321,13 +339,14 @@ Item {
                     spacing: 3
                     Repeater {
                         model: [
-                            [qsTr("New window"), "window-new", true],
-                            [taskIcon.pinned ? qsTr("Unpin from dock") : qsTr("Pin to dock"),
+                            [i18n("New window"), "window-new", taskIcon.isLauncher || taskIcon.canLaunch],
+                            [taskIcon.pinned ? i18n("Unpin from dock") : i18n("Pin to dock"),
                              taskIcon.pinned ? "window-unpin" : "window-pin", !!taskIcon.launcherUrl],
-                            [taskIcon.isMinimized ? qsTr("Restore") : qsTr("Minimize"), "window-minimize", taskIcon.isWindow && !taskIcon.isGroupParent],
-                            [qsTr("Maximize / Restore"), "window-maximize", taskIcon.isWindow && !taskIcon.isGroupParent],
-                            [qsTr("Show windows"), "view-grid", taskIcon.isGroupParent],
-                            [taskIcon.isGroupParent ? qsTr("Close windows on this desktop") : qsTr("Close window"), "window-close", taskIcon.totalWindows > 0]
+                            [taskIcon.isMinimized ? i18n("Restore") : i18n("Minimize"), "window-minimize", taskIcon.singleWindow && taskIcon.canMinimize],
+                            [taskIcon.isMaximized ? i18n("Restore") : i18n("Maximize"),
+                             taskIcon.isMaximized ? "window-restore" : "window-maximize", taskIcon.singleWindow && taskIcon.canMaximize],
+                            [i18n("Show windows"), "view-grid", taskIcon.isGroupParent],
+                            [taskIcon.isGroupParent ? i18n("Close windows on this desktop") : i18n("Close window"), "window-close", taskIcon.totalWindows > 0 && taskIcon.canClose]
                         ]
                         delegate: QQC2.ItemDelegate {
                             required property int index
@@ -357,11 +376,12 @@ Item {
                             }
                             width: body.cardWidth
                             height: 184
-                            ids: member ? member.ids : (taskIcon.isGroupParent ? [] : taskIcon.singleIds)
-                            titleText: member ? member.titleText : taskIcon.singleTitle
+                            ids: member ? member.ids : (taskIcon.isGroupParent ? [] : taskIcon.taskIds)
+                            titleText: member ? member.titleText : taskIcon.taskTitle
                             selected: member ? member.selected : taskIcon.isActive
+                            closable: member ? member.closable : taskIcon.canClose
                             captureAllowed: flyout.active && dialog.visible && taskIcon.dockShown &&
-                                            taskIcon.nbPopupKey === taskIcon.nbKey
+                                            taskIcon.popupKey === taskIcon.taskKey
                             fallbackIcon: taskIcon.decoration
                             onChosen: function(closeIt, token) { taskIcon.chooseWindow(rowNumber, closeIt, token) }
                         }
@@ -375,7 +395,7 @@ Item {
                     spacing: 10
                     QQC2.ToolButton {
                         text: "‹"
-                        Accessible.name: qsTr("Previous page")
+                        Accessible.name: i18n("Previous page")
                         enabled: taskIcon.page > 0
                         onClicked: --taskIcon.page
                     }
@@ -385,7 +405,7 @@ Item {
                     }
                     QQC2.ToolButton {
                         text: "›"
-                        Accessible.name: qsTr("Next page")
+                        Accessible.name: i18n("Next page")
                         enabled: body.startAt + body.shown < taskIcon.totalWindows
                         onClicked: ++taskIcon.page
                     }
@@ -395,7 +415,7 @@ Item {
     }
 
     function chooseWindow(row, closeIt, expectedId) {
-        if (!nbReady() || nbPopupKey !== nbKey || row < 0 || row >= totalWindows) {
+        if (!taskReady() || popupKey !== taskKey || row < 0 || row >= totalWindows) {
             dismissDock()
             return
         }
@@ -404,16 +424,14 @@ Item {
             dismissDock()
             return
         }
-        const item = isGroupParent ? members.itemAt(row) : null
-        const ids = isGroupParent ? (item ? item.ids : null) : singleIds
-        if (!expectedId || !ids || String(ids[0]) !== expectedId) {
-            nbTrace("stale preview")
-            dismissDock()
+        const identity = taskKey
+        dismissDock()
+        if (identity !== taskKey || !taskReady()) return
+        if (!expectedId || windowIdAt(row) !== expectedId) {
+            traceClick("stale preview")
             return
         }
-        const identity = nbKey
-        dismissDock()
-        if (identity !== nbKey || !nbReady()) return
+        if (closeIt && !(isGroupParent ? members.itemAt(row)?.closable : canClose)) return
         const idx = windowIndex(row)
         if (!idx.valid) return
         if (closeIt) taskModel.requestClose(idx)
@@ -421,9 +439,9 @@ Item {
     }
 
     function runAction(action) {
-        const identity = nbPopupKey
+        const identity = popupKey
         dismissDock()
-        if (!nbReady() || identity !== nbKey) return
+        if (!taskReady() || identity !== taskKey) return
         switch (action) {
         case 0: taskModel.requestNewInstance(modelIndex()); break
         case 1:
@@ -444,13 +462,13 @@ Item {
         if (dragMode === 1 && dockHost) dockHost.stopReorder()
         dragMode = 0
         gestureButton = Qt.NoButton
-        nbPressedKey = ""
+        pressedKey = ""
         suppressClick = true
     }
 
     Component.onDestruction: {
         if (dragMode === 1 && dockHost) dockHost.stopReorder()
-        if (dockHost && dockHost.nonobeamOwner === taskIcon) dockHost.nonobeamOwner = null
+        if (dockHost && dockHost.popupOwner === taskIcon) dockHost.popupOwner = null
     }
 
     MouseArea {
@@ -472,24 +490,24 @@ Item {
             taskIcon.checkPointer()
         }
         onCanceled: {
-            taskIcon.nbTrace("cancel")
+            taskIcon.traceClick("cancel")
             taskIcon.cancelGesture()
             taskIcon.dismissDock()
         }
         onPressed: function(mouse) {
-            if (taskIcon.gestureButton !== Qt.NoButton || !taskIcon.nbReady()) {
+            if (taskIcon.gestureButton !== Qt.NoButton || !taskIcon.taskReady()) {
                 taskIcon.cancelGesture()
                 return
             }
             openDelay.stop()
-            taskIcon.nbDismissOwner()
+            taskIcon.dismissOwner()
             taskIcon.gestureButton = mouse.button
-            taskIcon.nbPressedKey = taskIcon.nbKey
+            taskIcon.pressedKey = taskIcon.taskKey
             taskIcon.suppressClick = false
             const point = mapToGlobal(mouse.x, mouse.y)
             taskIcon.pressedX = point.x
             taskIcon.pressedY = point.y
-            taskIcon.nbTrace("press")
+            taskIcon.traceClick("press")
         }
 
         onPositionChanged: function(mouse) {
@@ -513,15 +531,15 @@ Item {
         }
 
         onReleased: function(mouse) {
-            if (mouse.button !== taskIcon.gestureButton || taskIcon.nbPressedKey !== taskIcon.nbKey ||
-                !taskIcon.nbReady()) {
+            if (mouse.button !== taskIcon.gestureButton || taskIcon.pressedKey !== taskIcon.taskKey ||
+                !taskIcon.taskReady()) {
                 taskIcon.cancelGesture()
                 return
             }
             const mode = taskIcon.dragMode
             taskIcon.gestureButton = Qt.NoButton
             taskIcon.dragMode = 0
-            taskIcon.nbPressedKey = ""
+            taskIcon.pressedKey = ""
             if (mode === 1) {
                 taskIcon.reorderEnded()
                 return
@@ -532,7 +550,7 @@ Item {
                 return
             }
             if (taskIcon.suppressClick || !contains(Qt.point(mouse.x, mouse.y))) return
-            taskIcon.nbTrace("release")
+            taskIcon.traceClick("release")
             if (mouse.button === Qt.RightButton) {
                 taskIcon.openDock(true)
                 return

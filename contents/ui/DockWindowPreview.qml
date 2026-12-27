@@ -8,10 +8,11 @@ Item {
     required property string titleText
     required property bool selected
     required property var fallbackIcon
+    property bool closable: true
     property bool captureAllowed: true
     signal chosen(bool closeIt, string token)
     readonly property string uuid: ids && ids.length ? String(ids[0]) : ""
-    readonly property bool canStream: /^\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?$/i.test(uuid)
+    readonly property bool canStream: uuid.startsWith("{") === uuid.endsWith("}") && /^\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?$/i.test(uuid)
 
     Rectangle {
         anchors.fill: parent
@@ -23,7 +24,7 @@ Item {
     HoverHandler { id: hover }
     QQC2.Label {
         anchors { left: parent.left; right: closeButton.left; top: parent.top; margins: 10 }
-        text: card.titleText || qsTr("Window")
+        text: card.titleText || i18n("Window")
         textFormat: Text.PlainText
         elide: Text.ElideMiddle
     }
@@ -50,7 +51,7 @@ Item {
 
     // Each loader instance owns one immutable capture request. Never render
     // the previous page's frames under another window's title.
-    readonly property string captureKey: captureAllowed && visible && canStream ? uuid : ""
+    readonly property string captureKey: captureAllowed && enabled && visible && canStream ? uuid : ""
     function resetStream() {
         startStream.stop()
         stream.active = false
@@ -76,11 +77,12 @@ Item {
     }
     QQC2.ToolButton {
         id: closeButton
+        visible: card.closable && !!card.uuid
         anchors { top: parent.top; right: parent.right; margins: 2 }
         width: 36
         height: 36
         icon.name: "window-close"
-        Accessible.name: qsTr("Close %1").arg(card.titleText)
+        Accessible.name: i18n("Close %1", card.titleText)
         property string pressedUuid: ""
         onCanceled: pressedUuid = ""
         onPressed: pressedUuid = card.uuid

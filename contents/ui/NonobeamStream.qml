@@ -6,7 +6,8 @@ Item {
     id: stream
     required property string windowUuid
     readonly property bool ready: capture.nodeId > 0 &&
-        ("isReadyForPainting" in video ? video.isReadyForPainting :
+        ("ready" in video ? video.ready :
+         "isReadyForPainting" in video ? video.isReadyForPainting :
          "readyForPainting" in video ? video.readyForPainting :
          "streamSize" in video ? video.streamSize.width > 0 && video.streamSize.height > 0 :
          video.enabled)

@@ -9,8 +9,8 @@ import org.kde.taskmanager as TaskManager
 
 PlasmoidItem {
     id: root
-    property var nonobeamOwner: null
-    property int nbEpoch: 0
+    property var popupOwner: null
+    property int interactionEpoch: 0
 
     function stopReorder() {
         dragActive = false
@@ -20,11 +20,11 @@ PlasmoidItem {
     }
 
     function invalidateDock() {
-        ++nbEpoch
+        ++interactionEpoch
         hoverClearDelay.stop()
         hoveredIndex = -1
         stopReorder()
-        if (nonobeamOwner) nonobeamOwner.dismissDock()
+        if (popupOwner) popupOwner.dismissDock()
     }
 
     Connections {
@@ -140,7 +140,7 @@ PlasmoidItem {
     // File picker
     FileDialog {
         id: addAppDialog
-        title:         "Add application to dock"
+        title:         i18n("Add application to dock")
         currentFolder: "file:///usr/share/applications"
         nameFilters:   ["Applications (*.desktop)", "All files (*)"]
         onAccepted:    root.addLauncher(selectedFile)
@@ -291,8 +291,13 @@ PlasmoidItem {
                     childCount: model.ChildCount ?? 0
                     dockHost: root
                     dockEdge: plasmoid.location
-                    singleIds: model.WinIdList
-                    singleTitle: String(model.display || qsTr("Window"))
+                    canLaunch: model.CanLaunchNewInstance ?? true
+                    canMinimize: model.IsMinimizable ?? true
+                    canMaximize: model.IsMaximizable ?? true
+                    canClose: model.IsClosable ?? true
+                    isMaximized: model.IsMaximized ?? false
+                    taskIds: model.WinIdList
+                    taskTitle: String(model.display || i18n("Window"))
 
                     pinned: plasmoid.configuration.pinnedLaunchers.some(
                         u => root.normalizeLauncherUrl(u.toString())
@@ -355,7 +360,7 @@ PlasmoidItem {
                     height: parent.btnSize
                     hoverEnabled: true
                     cursorShape:  Qt.PointingHandCursor
-                    onPressed: if (root.nonobeamOwner) root.nonobeamOwner.dismissDock()
+                    onPressed: if (root.popupOwner) root.popupOwner.dismissDock()
                     onClicked: {
                         // Emit configureRequested on the panel containment,
                         // passing our applet — Plasma 6 native way to open the configure dialog
@@ -384,7 +389,7 @@ PlasmoidItem {
                     height: parent.btnSize
                     hoverEnabled: true
                     cursorShape:  Qt.PointingHandCursor
-                    onPressed: if (root.nonobeamOwner) root.nonobeamOwner.dismissDock()
+                    onPressed: if (root.popupOwner) root.popupOwner.dismissDock()
                     onClicked:    addAppDialog.open()
                 }
 
