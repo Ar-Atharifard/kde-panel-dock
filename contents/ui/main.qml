@@ -1,3 +1,4 @@
+import QtCore
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Dialogs
@@ -73,13 +74,15 @@ PlasmoidItem {
         plasmoid.configuration.pinnedLaunchers = list
     }
 
-    // Convert file:///usr/share/applications/foo.desktop → applications:foo.desktop
-    // so TasksModel can match a running window to its launcher and group them correctly.
-    // Without this, the window appears as a separate unmatched task at the last index.
+    readonly property var applicationDirs: StandardPaths.standardLocations(StandardPaths.ApplicationsLocation)
+
+    // Keep custom files distinct even if their directory is also named applications.
     function normalizeLauncherUrl(str) {
-        if (!/^file:\/\/\/.*\/applications\//.test(str)) return str
-        const m = str.match(/\/([^/]+\.desktop)$/)
-        return m ? "applications:" + m[1] : str
+        if (!str.startsWith("file:///") || !str.endsWith(".desktop")) return str
+        const split = str.lastIndexOf("/")
+        const directory = str.slice(0, split)
+        return applicationDirs.some(dir => String(dir) === directory)
+            ? "applications:" + str.slice(split + 1) : str
     }
 
     function addLauncher(url) {
@@ -89,8 +92,7 @@ PlasmoidItem {
             plasmoid.configuration.pinnedLaunchers = [...list, str]
     }
 
-    // One-time migration: rewrite any pre-existing file:// launchers in config to
-    // the applications: scheme so TasksModel can group their windows correctly.
+    // Match existing application shortcuts with their running tasks.
     function migrateLauncherUrls() {
         const list = plasmoid.configuration.pinnedLaunchers
         let changed = false
