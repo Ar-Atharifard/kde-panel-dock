@@ -9,6 +9,42 @@ import org.kde.taskmanager as TaskManager
 
 PlasmoidItem {
     id: root
+    property var nonobeamOwner: null
+
+
+    property int nbEpoch: 0
+
+    function stopReorder() {
+        dragActive = false
+        dragFromIndex = -1
+        dragToIndex = -1
+        dragDecoration = null
+    }
+
+    function invalidateDock() {
+        ++nbEpoch
+        hoverClearDelay.stop()
+        hoveredIndex = -1
+        stopReorder()
+        if (nonobeamOwner) nonobeamOwner.dismissDock()
+    }
+
+    Connections {
+        target: virtualDesktopInfo
+        function onCurrentDesktopChanged() { root.invalidateDock() }
+    }
+    Connections {
+        target: activityInfo
+        function onCurrentActivityChanged() { root.invalidateDock() }
+    }
+    Connections {
+        target: tasksModel
+        function onModelAboutToBeReset() { root.invalidateDock() }
+        function onLayoutAboutToBeChanged() { root.invalidateDock() }
+        function onRowsAboutToBeMoved() { root.invalidateDock() }
+        function onRowsAboutToBeRemoved() { if (root.dragActive) root.invalidateDock() }
+        function onRowsAboutToBeInserted() { if (root.dragActive) root.invalidateDock() }
+    }
 
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     preferredRepresentation: fullRepresentation
@@ -34,7 +70,7 @@ PlasmoidItem {
     // ── Launcher management ───────────────────────────────────────────────────
     function removeLauncher(url) {
         const list = plasmoid.configuration.pinnedLaunchers
-            .filter(l => l.toString() !== url.toString())
+            .filter(l => root.normalizeLauncherUrl(l.toString()) !== root.normalizeLauncherUrl(url.toString()))
         plasmoid.configuration.pinnedLaunchers = list
     }
 
@@ -42,6 +78,7 @@ PlasmoidItem {
     // so TasksModel can match a running window to its launcher and group them correctly.
     // Without this, the window appears as a separate unmatched task at the last index.
     function normalizeLauncherUrl(str) {
+        if (!/^file:\/\/\/.*\/applications\//.test(str)) return str
         const m = str.match(/\/([^/]+\.desktop)$/)
         return m ? "applications:" + m[1] : str
     }
@@ -49,7 +86,7 @@ PlasmoidItem {
     function addLauncher(url) {
         const str  = root.normalizeLauncherUrl(url.toString())
         const list = plasmoid.configuration.pinnedLaunchers
-        if (!list.some(l => l.toString() === str))
+        if (!list.some(l => root.normalizeLauncherUrl(l.toString()) === str))
             plasmoid.configuration.pinnedLaunchers = [...list, str]
     }
 
@@ -71,7 +108,7 @@ PlasmoidItem {
 
     // Moves item at 'from' to 'to': visual update via model + config save for persistence
     function reorderLaunchers(from, to) {
-        if (from === to || from < 0 || to < 0) return
+        if (from === to || from < 0 || to < 0 || from >= iconCount || to >= iconCount) return
 
         // 1. Reorder inside the model (SortManual exposes this API)
         tasksModel.move(from, to)
@@ -83,7 +120,11 @@ PlasmoidItem {
 
         // 3. Save the now-synced order to config
         Qt.callLater(() => {
-            plasmoid.configuration.pinnedLaunchers = tasksModel.launcherList
+            const synced = tasksModel.launcherList
+            const pins = plasmoid.configuration.pinnedLaunchers
+            const keys = list => Array.from(list, url => root.normalizeLauncherUrl(String(url))).sort()
+            if (JSON.stringify(keys(synced)) === JSON.stringify(keys(pins)))
+                plasmoid.configuration.pinnedLaunchers = synced
         })
     }
 
@@ -232,7 +273,7 @@ PlasmoidItem {
                     maxScale:      root.hoverScale
                     hoverLift:     root.hoverLift
                     hoveredIndex:  root.hoveredIndex
-                    launcherUrl:   model.LauncherUrl ?? ""
+                    launcherUrl:   String(model.LauncherUrlWithoutIcon || model.LauncherUrl || "")
 
                     decoration:    model.decoration
                     isLauncher:    model.IsLauncher    ?? false
@@ -243,41 +284,48 @@ PlasmoidItem {
                     appName:       model.AppName || model.display || ""
 
                     // Dim the slot while this icon is being dragged out of it
-                    opacity: root.dragActive && root.dragFromIndex === index ? 0.2 : 1.0
+                    opacity: root.dragActive && root.dragFromIndex === index ? 0.2 : (dragMode === 2 ? 0.4 : 1.0)
 
                     onHoverEntered:  { hoverClearDelay.stop(); root.hoveredIndex = index }
-                    onHoverExited:   hoverClearDelay.restart()
+                    onHoverExited:   if (root.hoveredIndex === index) hoverClearDelay.restart()
+
+                    childCount: model.ChildCount ?? 0
+                    dockHost: root
+                    dockEdge: plasmoid.location
+                    singleIds: model.WinIdList
+                    singleTitle: String(model.display || qsTr("Window"))
+                    singleActive: !!model.IsActive
+
+                    pinned: plasmoid.configuration.pinnedLaunchers.some(
+                        u => root.normalizeLauncherUrl(u.toString())
+                          === root.normalizeLauncherUrl(launcherUrl)
+                    )
+
+                    onPinRequested: function(url) {
+                        root.addLauncher(url)
+                    }
 
                     onRemoveRequested: function(url) { root.removeLauncher(url) }
 
                     onReorderStarted: {
-                        console.log("[DOCK] onReorderStarted index=" + index + " delegateX=" + x
-                            + " iconCount=" + root.iconCount
-                            + " iconSize=" + root.iconSize + " slot=" + (root.iconSize + root.iconSpacing))
                         root.dragActive     = true
                         root.dragFromIndex  = index
                         root.dragToIndex    = index
                         root.dragDecoration = decoration
                     }
-                    // Old-style handler — signal param 'mouseLocalX' auto-injected.
-                    // Use root.* instead of local ids (iconRow, iconRepeater) which
-                    // are not reliably in scope inside a delegate signal handler.
-                    onReorderMoved: {
+                    onReorderMoved: function(mouseLocalX) {
+                        if (!root.dragActive || index !== root.dragFromIndex) return
                         const iconRowX = x + mouseLocalX
-                        // iconRow.x == root.paddingH when dock fits its content
                         root.dragGhostX = root.paddingH + iconRowX
-                        const slot = root.iconSize + root.iconSpacing
-                        let di = Math.round((iconRowX - root.iconSize * 0.5) / slot)
-                        di = Math.max(0, Math.min(root.iconCount - 1, di))
-                        console.log("[DOCK] onReorderMoved => iconRowX=" + iconRowX.toFixed(1) + " di=" + di)
-                        root.dragToIndex = di
+                        const slot = Math.max(1, root.iconSize + root.iconSpacing)
+                        const di = Math.round((iconRowX - root.iconSize * 0.5) / slot)
+                        root.dragToIndex = Math.max(0, Math.min(root.iconCount - 1, di))
                     }
                     onReorderEnded: {
-                        console.log("[DOCK] onReorderEnded from=" + root.dragFromIndex + " to=" + root.dragToIndex)
-                        root.reorderLaunchers(root.dragFromIndex, root.dragToIndex)
-                        root.dragActive    = false
-                        root.dragFromIndex = -1
-                        root.dragToIndex   = -1
+                        const from = root.dragFromIndex
+                        const to = root.dragToIndex
+                        root.stopReorder()
+                        if (from === index) root.reorderLaunchers(from, to)
                     }
                 }
             }
@@ -309,6 +357,7 @@ PlasmoidItem {
                     height: parent.btnSize
                     hoverEnabled: true
                     cursorShape:  Qt.PointingHandCursor
+                    onPressed: if (root.nonobeamOwner) root.nonobeamOwner.dismissDock()
                     onClicked: {
                         // Emit configureRequested on the panel containment,
                         // passing our applet — Plasma 6 native way to open the configure dialog
@@ -337,6 +386,7 @@ PlasmoidItem {
                     height: parent.btnSize
                     hoverEnabled: true
                     cursorShape:  Qt.PointingHandCursor
+                    onPressed: if (root.nonobeamOwner) root.nonobeamOwner.dismissDock()
                     onClicked:    addAppDialog.open()
                 }
 
