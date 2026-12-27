@@ -10,8 +10,6 @@ import org.kde.taskmanager as TaskManager
 PlasmoidItem {
     id: root
     property var nonobeamOwner: null
-
-
     property int nbEpoch: 0
 
     function stopReorder() {
@@ -69,8 +67,9 @@ PlasmoidItem {
 
     // ── Launcher management ───────────────────────────────────────────────────
     function removeLauncher(url) {
+        const key = root.normalizeLauncherUrl(String(url))
         const list = plasmoid.configuration.pinnedLaunchers
-            .filter(l => root.normalizeLauncherUrl(l.toString()) !== root.normalizeLauncherUrl(url.toString()))
+            .filter(l => root.normalizeLauncherUrl(String(l)) !== key)
         plasmoid.configuration.pinnedLaunchers = list
     }
 
@@ -294,7 +293,6 @@ PlasmoidItem {
                     dockEdge: plasmoid.location
                     singleIds: model.WinIdList
                     singleTitle: String(model.display || qsTr("Window"))
-                    singleActive: !!model.IsActive
 
                     pinned: plasmoid.configuration.pinnedLaunchers.some(
                         u => root.normalizeLauncherUrl(u.toString())

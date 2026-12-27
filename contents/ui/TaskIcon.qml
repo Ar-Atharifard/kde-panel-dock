@@ -1,9 +1,7 @@
 import QtQuick
 import QtQml.Models as DockModels
 import org.kde.plasma.core as DockCore
-import QtQuick.Layouts
 import QtQuick.Window
-import org.kde.taskmanager as TaskManager
 import QtQuick.Controls as QQC2
 import org.kde.kirigami as Kirigami
 
@@ -70,7 +68,6 @@ Item {
     // ── Magnification ─────────────────────────────────────────────────────────
     readonly property real magnification: hoveredIndex >= 0 && taskIndex === hoveredIndex ? 1.0 : 0.0
 
-
     readonly property real iconTarget: baseSize * (1.0 + (maxScale - 1.0) * magnification)
     property real iconDrawSize: baseSize
     onIconTargetChanged: iconDrawSize = iconTarget
@@ -81,14 +78,11 @@ Item {
     property real pressedX:  0
     property real pressedY:  0
 
-    opacity: dragMode === 2 ? 0.4 : 1.0
     Behavior on opacity { NumberAnimation { duration: 120 } }
 
     // ── App icon ──────────────────────────────────────────────────────────────
     Kirigami.Icon {
         id: drawnIcon
-        // Lift the icon proportional to its magnification — hovered icons rise
-        // by hoverLift px, neighbours rise less, far icons not at all.
         anchors {
             bottom:           parent.bottom
             bottomMargin:     3 + Math.round(taskIcon.hoverLift * taskIcon.magnification)
@@ -125,12 +119,10 @@ Item {
     QQC2.ToolTip.text:    taskIcon.appName
     QQC2.ToolTip.delay:   700
 
-
     property var dockHost: null
     property int dockEdge
     property var singleIds
     property string singleTitle
-    property bool singleActive
     readonly property var panelWindow: taskIcon.Window.window
     readonly property bool dockShown: visible && opacity > 0 && !!panelWindow && panelWindow.visible && panelWindow.opacity > 0
     readonly property int totalWindows: isGroupParent ? members.count : (isWindow && !isLauncher ? 1 : 0)
@@ -162,13 +154,11 @@ Item {
         }
     }
 
-
     property string nbPressedKey: ""
     property string nbPopupKey: ""
     property double nbLastTime: 0
     property int nbPriorActive: -1
     property int nbLastRow: -1
-    property string nbLastKey: ""
     readonly property string nbKey: JSON.stringify([
         dockHost ? dockHost.nbEpoch : -1, taskIndex, String(launcherUrl),
         isGroupParent, isLauncher, isWindow, childCount, nbIds(singleIds)
@@ -193,13 +183,9 @@ Item {
         if (owner) owner.dismissDock()
     }
     onNbKeyChanged: {
-        if (nbPopupKey && nbPopupKey !== nbKey) dismissDock()
-        if (nbPressedKey && nbPressedKey !== nbKey) cancelGesture()
+        dismissDock()
+        if (nbPressedKey) cancelGesture()
         nbLastRow = -1
-    }
-    Connections {
-        target: taskIcon.dockHost
-        function onNbEpochChanged() { taskIcon.cancelGesture(); taskIcon.dismissDock() }
     }
     function cycleWindow() {
         dismissDock()
@@ -220,7 +206,7 @@ Item {
         const observed = active
         const now = Date.now()
         // KWin may acknowledge the previous request after a second click.
-        if (nbLastKey === nbKey && nbLastRow >= 0 && nbLastRow < count &&
+        if (nbLastRow >= 0 && nbLastRow < count &&
             now >= nbLastTime && now - nbLastTime < 300 && (active < 0 || active === nbPriorActive))
             active = nbLastRow
         if (count > 0) {
@@ -229,7 +215,6 @@ Item {
             if (idx.valid) {
                 nbPriorActive = observed
                 nbLastTime = now
-                nbLastKey = nbKey
                 nbLastRow = next
                 nbTrace("activate child " + next)
                 taskModel.requestActivate(idx)
@@ -239,7 +224,6 @@ Item {
         nbTrace("activate parent")
         taskModel.requestActivate(base)
     }
-
 
     function dismissDock() {
         nbPopupKey = ""
@@ -273,25 +257,12 @@ Item {
 
     Connections {
         target: taskIcon.panelWindow
-        function onVisibilityChanged() {
-            if (taskIcon.panelWindow && taskIcon.panelWindow.visibility === Window.Hidden)
-                taskIcon.dismissDock()
-        }
-    }
-    Connections {
-        target: taskIcon.panelWindow
         function onScreenChanged() { taskIcon.cancelGesture(); taskIcon.dismissDock() }
     }
     onDockShownChanged: if (!dockShown) { cancelGesture(); dismissDock() }
     onTotalWindowsChanged: {
         page = 0
         if (nbPopupKey) dismissDock()
-    }
-    Connections {
-        target: taskIcon
-        function onTaskIndexChanged() { taskIcon.dismissDock() }
-        function onIsGroupParentChanged() { taskIcon.dismissDock() }
-        function onLauncherUrlChanged() { taskIcon.dismissDock() }
     }
 
     Timer {
@@ -388,7 +359,7 @@ Item {
                             height: 184
                             ids: member ? member.ids : (taskIcon.isGroupParent ? [] : taskIcon.singleIds)
                             titleText: member ? member.titleText : taskIcon.singleTitle
-                            selected: member ? member.selected : taskIcon.singleActive
+                            selected: member ? member.selected : taskIcon.isActive
                             captureAllowed: flyout.active && dialog.visible && taskIcon.dockShown &&
                                             taskIcon.nbPopupKey === taskIcon.nbKey
                             fallbackIcon: taskIcon.decoration
@@ -465,7 +436,6 @@ Item {
         case 5: closeWindows(); break
         }
     }
-
 
     property int gestureButton: Qt.NoButton
     property bool suppressClick: false
@@ -557,7 +527,7 @@ Item {
                 return
             }
             if (mode === 2) {
-                if (taskIcon.pinned && taskIcon.pressedY - mapToGlobal(mouse.x,mouse.y).y >= 30)
+                if (taskIcon.pinned && taskIcon.pressedY - mapToGlobal(mouse.x, mouse.y).y >= 30)
                     taskIcon.removeRequested(taskIcon.launcherUrl)
                 return
             }
