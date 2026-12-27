@@ -177,7 +177,6 @@ Item {
     property string pressedKey: ""
     property string popupKey: ""
     property double lastCycleTime: 0
-    property int previousActiveRow: -1
     property int lastCycleRow: -1
     readonly property string taskKey: JSON.stringify([
         dockHost ? dockHost.interactionEpoch : -1, taskIndex, String(launcherUrl),
@@ -188,11 +187,6 @@ Item {
         const keys = []
         if (ids) for (let i = 0; i < ids.length; ++i) keys.push(String(ids[i]))
         return keys
-    }
-    readonly property bool debugClicks: false
-    function traceClick(reason) {
-        if (debugClicks) console.log("[DockClick]", reason, "row", taskIndex,
-                                  "group", isGroupParent, "members", members.count)
     }
     function taskReady() {
         return !!taskModel && !!dockHost && dockShown && taskIndex >= 0 &&
@@ -223,25 +217,21 @@ Item {
                 if (child && child.selected) { active = i; break }
             }
         }
-        const observed = active
         const now = Date.now()
         // KWin may acknowledge the previous request after a second click.
         if (lastCycleRow >= 0 && lastCycleRow < count &&
-            now >= lastCycleTime && now - lastCycleTime < 300 && (active < 0 || active === previousActiveRow))
+            now >= lastCycleTime && now - lastCycleTime < 300)
             active = lastCycleRow
         if (count > 0) {
             const next = (active + 1) % count
             const idx = taskModel.makeModelIndex(taskIndex, next)
             if (idx.valid) {
-                previousActiveRow = observed
                 lastCycleTime = now
                 lastCycleRow = next
-                traceClick("activate child " + next)
                 taskModel.requestActivate(idx)
                 return
             }
         }
-        traceClick("activate parent")
         taskModel.requestActivate(base)
     }
 
@@ -342,8 +332,8 @@ Item {
                             [i18n("New window"), "window-new", taskIcon.isLauncher || taskIcon.canLaunch],
                             [taskIcon.pinned ? i18n("Unpin from dock") : i18n("Pin to dock"),
                              taskIcon.pinned ? "window-unpin" : "window-pin", !!taskIcon.launcherUrl],
-                            [taskIcon.isMinimized ? i18n("Restore") : i18n("Minimize"), "window-minimize", taskIcon.singleWindow && taskIcon.canMinimize],
-                            [taskIcon.isMaximized ? i18n("Restore") : i18n("Maximize"),
+                            [taskIcon.isMinimized ? i18n("Unminimize") : i18n("Minimize"), "window-minimize", taskIcon.singleWindow && taskIcon.canMinimize],
+                            [taskIcon.isMaximized ? i18n("Unmaximize") : i18n("Maximize"),
                              taskIcon.isMaximized ? "window-restore" : "window-maximize", taskIcon.singleWindow && taskIcon.canMaximize],
                             [i18n("Show windows"), "view-grid", taskIcon.isGroupParent],
                             [taskIcon.isGroupParent ? i18n("Close windows on this desktop") : i18n("Close window"), "window-close", taskIcon.totalWindows > 0 && taskIcon.canClose]
@@ -427,10 +417,7 @@ Item {
         const identity = taskKey
         dismissDock()
         if (identity !== taskKey || !taskReady()) return
-        if (!expectedId || windowIdAt(row) !== expectedId) {
-            traceClick("stale preview")
-            return
-        }
+        if (!expectedId || windowIdAt(row) !== expectedId) return
         if (closeIt && !(isGroupParent ? members.itemAt(row)?.closable : canClose)) return
         const idx = windowIndex(row)
         if (!idx.valid) return
@@ -490,7 +477,6 @@ Item {
             taskIcon.checkPointer()
         }
         onCanceled: {
-            taskIcon.traceClick("cancel")
             taskIcon.cancelGesture()
             taskIcon.dismissDock()
         }
@@ -507,7 +493,6 @@ Item {
             const point = mapToGlobal(mouse.x, mouse.y)
             taskIcon.pressedX = point.x
             taskIcon.pressedY = point.y
-            taskIcon.traceClick("press")
         }
 
         onPositionChanged: function(mouse) {
@@ -550,7 +535,6 @@ Item {
                 return
             }
             if (taskIcon.suppressClick || !contains(Qt.point(mouse.x, mouse.y))) return
-            taskIcon.traceClick("release")
             if (mouse.button === Qt.RightButton) {
                 taskIcon.openDock(true)
                 return
